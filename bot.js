@@ -4,35 +4,46 @@ import http from 'http';
 const TG_TOKEN = process.env.TELEGRAM_TOKEN;
 const API_KEY = process.env.OCTA_API_KEY;
 const API_URL = "https://octavapi.site/v1/chat/completions";
-const MODEL = "gpt-6.2-sol";
 
-// Создаем бота
+// Доступные модели
+const MODELS = {
+  gpt: "gpt-6.2-sol",       // Самая умная, 4x
+  deepseek: "deepseek-v4-flash", // Дешевая и быстрая, 1x
+  claude: "claude-sonnet-5"    // Отличный литературный стиль, 2.5x
+};
+
 const bot = new Telegraf(TG_TOKEN);
-
-// Здесь храним историю сообщений каждого пользователя
 const history = {};
+const userModels = {}; // Здесь храним выбранную модель для каждого чата
 
-bot.start((ctx) => ctx.reply('Привет! Я твой ИИ-собеседник. Напиши мне что-нибудь!'));
-
-bot.command('reset', (ctx) => {
-  const chatId = ctx.chat.id;
-  // Удаляем историю для этого пользователя
-  delete history[chatId]; 
-  ctx.reply('🧠 Память очищена! О чём поговорим теперь?');
+bot.start((ctx) => {
+  ctx.reply('Привет! Я твой ИИ-собеседник.\nВыбери модель командой:\n/model_gpt (умная)\n/model_deepseek (быстрая)\n/model_claude (для текстов)');
 });
 
-// Если хочешь, чтобы сброс работал и по обычному тексту "сброс" или "забудь всё":
-bot.hears(['сброс', 'забудь всё', 'новый чат'], (ctx) => {
-  const chatId = ctx.chat.id;
-  delete history[chatId];
-  ctx.reply('🧠 Память очищена! Начинаем с чистого листа.');
+// Сброс памяти
+bot.command('reset', (ctx) => {
+  delete history[ctx.chat.id];
+  ctx.reply('🧠 Память очищена!');
+});
+
+// Переключение моделей
+['gpt', 'deepseek', 'claude'].forEach(modelName => {
+  bot.command(`model_${modelName}`, (ctx) => {
+    userModels[ctx.chat.id] = MODELS[modelName];
+    ctx.reply(`✅ Модель переключена на: ${modelName.toUpperCase()} (${MODELS[modelName]})`);
+  });
 });
 
 bot.on('text', async (ctx) => {
   const chatId = ctx.chat.id;
   const text = ctx.message.text;
 
-  // Инициализируем память
+  // Игнорируем команды, чтобы они не отправлялись в ИИ
+  if (text.startsWith('/')) return; 
+
+  // Если модель не выбрана, ставим GPT по умолчанию
+  const currentModel = userModels[chatId] || MODELS.gpt;
+
   if (!history[chatId]) {
     history[chatId] = [
       { role: "system", content: "Ты — умный, дружелюбный и эрудированный ИИ-собеседник. Отвечай живо, интересно и по делу." }
@@ -41,12 +52,11 @@ bot.on('text', async (ctx) => {
 
   history[chatId].push({ role: "user", content: text });
 
-  // Ограничиваем историю
   if (history[chatId].length > 21) {
     history[chatId] = [history[chatId][0], ...history[chatId].slice(-20)];
   }
 
-  await ctx.sendChatAction('typing'); // Показываем "печатает..."
+  await ctx.sendChatAction('typing');
 
   try {
     const response = await fetch(API_URL, {
@@ -56,10 +66,10 @@ bot.on('text', async (ctx) => {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: MODEL,
+        model: currentModel, // Используем выбранную модель
         messages: history[chatId],
         temperature: 0.8,
-        max_tokens: 5000
+        max_tokens: 2500
       })
     });
 
@@ -70,21 +80,18 @@ bot.on('text', async (ctx) => {
     const reply = data.choices[0].message.content;
     history[chatId].push({ role: "assistant", content: reply });
 
-    // Отправляем ответ
     await ctx.reply(reply);
 
   } catch (error) {
     console.error("Ошибка:", error.message);
-    await ctx.reply("Произошла ошибка при обращении к ИИ.");
+    await ctx.reply(`Ошибка при обращении к ${currentModel}. Возможно, модель недоступна в OctaAPI.`);
   }
 });
 
-// Запускаем бота
 bot.launch().then(() => {
   console.log("Бот запущен и готов к общению!");
 });
 
-// Фейковый веб-сервер, чтобы Render не выключал бота
 http.createServer((req, res) => {
   res.write("Бот работает");
   res.end();
