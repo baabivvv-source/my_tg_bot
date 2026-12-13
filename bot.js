@@ -1,9 +1,10 @@
 import { Telegraf } from 'telegraf';
+import http from 'http';
 
 const TG_TOKEN = process.env.TELEGRAM_TOKEN;
 const API_KEY = process.env.OCTA_API_KEY;
 const API_URL = "https://octavapi.site/v1/chat/completions";
-const MODEL = "gpt-6.2-sol"; // Можешь поменять на deepseek-v4-flash
+const MODEL = "gpt-6.2-sol";
 
 // Создаем бота
 const bot = new Telegraf(TG_TOKEN);
@@ -68,3 +69,9 @@ bot.on('text', async (ctx) => {
 bot.launch().then(() => {
   console.log("Бот запущен и готов к общению!");
 });
+
+// Фейковый веб-сервер, чтобы Render не выключал бота
+http.createServer((req, res) => {
+  res.write("Бот работает");
+  res.end();
+}).listen(process.env.PORT || 8080);
