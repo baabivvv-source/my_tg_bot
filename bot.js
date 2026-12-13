@@ -14,6 +14,20 @@ const history = {};
 
 bot.start((ctx) => ctx.reply('Привет! Я твой ИИ-собеседник. Напиши мне что-нибудь!'));
 
+bot.command('reset', (ctx) => {
+  const chatId = ctx.chat.id;
+  // Удаляем историю для этого пользователя
+  delete history[chatId]; 
+  ctx.reply('🧠 Память очищена! О чём поговорим теперь?');
+});
+
+// Если хочешь, чтобы сброс работал и по обычному тексту "сброс" или "забудь всё":
+bot.hears(['сброс', 'забудь всё', 'новый чат'], (ctx) => {
+  const chatId = ctx.chat.id;
+  delete history[chatId];
+  ctx.reply('🧠 Память очищена! Начинаем с чистого листа.');
+});
+
 bot.on('text', async (ctx) => {
   const chatId = ctx.chat.id;
   const text = ctx.message.text;
