@@ -49,7 +49,7 @@ const MODELS = {
 
 // Лимиты
 const MAX_MEMORY = 50;
-const MAX_TOKENS = 5000;
+const MAX_TOKENS = 3000;
 
 const bot = new Telegraf(TG_TOKEN);
 const history = {};
