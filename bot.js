@@ -51,7 +51,9 @@ const MODELS = {
 const MAX_MEMORY = 50;
 const MAX_TOKENS = 3000;
 
-const bot = new Telegraf(TG_TOKEN);
+const bot = new Telegraf(TG_TOKEN, {
+  handlerTimeout: 180_000
+});
 const history = {};
 const userModels = {};
 
