@@ -5,32 +5,91 @@ const TG_TOKEN = process.env.TELEGRAM_TOKEN;
 const API_KEY = process.env.OCTA_API_KEY;
 const API_URL = "https://octavapi.site/v1/chat/completions";
 
-// Доступные модели
+// ============================================================
+// ОТРЯД МОДЕЛЕЙ (с ценами и рекомендациями)
+// ============================================================
 const MODELS = {
-  gpt: "gpt-6.2-sol",       // Самая умная, 4x
-  deepseek: "deepseek-v4-flash", // Дешевая и быстрая, 1x
-  claude: "claude-sonnet-5"    // Отличный литературный стиль, 2.5x
+  // Универсальный солдат: логика, код, сложные задачи
+  gpt: { 
+    id: "gpt-6.2-sol", 
+    price: "4x",
+    desc: "Универсал: код, логика, сложные задачи"
+  },
+  // Самый дешевый и быстрый: болтовня, черновики, перевод
+  deepseek: { 
+    id: "deepseek-v4-flash", 
+    price: "1x",
+    desc: "Быстрый и дешевый: черновики, простые вопросы, перевод"
+  },
+  // Король текстов: литература, письма, стиль
+  claude: { 
+    id: "claude-sonnet-5", 
+    price: "2.5x",
+    desc: "Литератор: красивые тексты, письма, эссе, душевность"
+  },
+  // Работа с большими текстами и данными
+  gemini: { 
+    id: "gemini-3.1-pro", 
+    price: "4x",
+    desc: "Аналитик: большие тексты, поиск фактов, резюме"
+  },
+  // Смелый и нестандартный ответ
+  grok: { 
+    id: "grok-4.7", 
+    price: "3x",
+    desc: "Бунтарь: нестандартные идеи, юмор, острые мнения"
+  },
+  // Тяжеловес: самые сложные вычисления и рассуждения
+  qwen: { 
+    id: "qwen-3.8-max", 
+    price: "5.5x",
+    desc: "Тяжеловес: сложная математика, логика, инженерия"
+  }
 };
+
+// Лимиты
+const MAX_MEMORY = 50;
+const MAX_TOKENS = 5000;
 
 const bot = new Telegraf(TG_TOKEN);
 const history = {};
-const userModels = {}; // Здесь храним выбранную модель для каждого чата
+const userModels = {};
 
+// Приветствие и памятка
 bot.start((ctx) => {
-  ctx.reply('Привет! Я твой ИИ-собеседник.\nВыбери модель командой:\n/model_gpt (умная)\n/model_deepseek (быстрая)\n/model_claude (для текстов)');
+  ctx.reply(
+    'Привет, Босс! Я твой ИИ-собеседник.\n\n' +
+    '📋 Памятка по моделям (кому что доверять):\n' +
+    '/model_gpt — GPT (4x): универсал, код, логика\n' +
+    '/model_deepseek — DeepSeek (1x): быстрый и дешёвый\n' +
+    '/model_claude — Claude (2.5x): тексты, письма, душевность\n' +
+    '/model_gemini — Gemini (4x): большие тексты, анализ\n' +
+    '/model_grok — Grok (3x): креатив, юмор, нестандарт\n' +
+    '/model_qwen — Qwen (5.5x): сложная математика и логика\n\n' +
+    'Сбросить память: /reset'
+  );
+});
+
+// Подробная памятка
+bot.command('help', (ctx) => {
+  const list = Object.entries(MODELS)
+    .map(([name, m]) => `• ${name.toUpperCase()} (${m.id}, ${m.price}) — ${m.desc}`)
+    .join('\n');
+  ctx.reply('📋 Кто для чего:\n' + list + '\n\nСброс памяти: /reset');
 });
 
 // Сброс памяти
 bot.command('reset', (ctx) => {
   delete history[ctx.chat.id];
-  ctx.reply('🧠 Память очищена!');
+  ctx.reply('🧠 Память очищена! Начинаем с чистого листа.');
 });
 
 // Переключение моделей
-['gpt', 'deepseek', 'claude'].forEach(modelName => {
+Object.keys(MODELS).forEach(modelName => {
   bot.command(`model_${modelName}`, (ctx) => {
-    userModels[ctx.chat.id] = MODELS[modelName];
-    ctx.reply(`✅ Модель переключена на: ${modelName.toUpperCase()} (${MODELS[modelName]})`);
+    const m = MODELS[modelName];
+    userModels[ctx.chat.id] = m.id;
+    ctx.reply(`✅ Модель: ${modelName.toUpperCase()} (${m.id}) — цена ${m.price}\n👉 ${m.desc}`);
   });
 });
 
@@ -38,11 +97,9 @@ bot.on('text', async (ctx) => {
   const chatId = ctx.chat.id;
   const text = ctx.message.text;
 
-  // Игнорируем команды, чтобы они не отправлялись в ИИ
-  if (text.startsWith('/')) return; 
+  if (text.startsWith('/')) return;
 
-  // Если модель не выбрана, ставим GPT по умолчанию
-  const currentModel = userModels[chatId] || MODELS.gpt;
+  const currentModel = userModels[chatId] || MODELS.gpt.id;
 
   if (!history[chatId]) {
     history[chatId] = [
@@ -52,8 +109,8 @@ bot.on('text', async (ctx) => {
 
   history[chatId].push({ role: "user", content: text });
 
-  if (history[chatId].length > 21) {
-    history[chatId] = [history[chatId][0], ...history[chatId].slice(-20)];
+  if (history[chatId].length > MAX_MEMORY + 1) {
+    history[chatId] = [history[chatId][0], ...history[chatId].slice(-MAX_MEMORY)];
   }
 
   await ctx.sendChatAction('typing');
@@ -66,10 +123,10 @@ bot.on('text', async (ctx) => {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: currentModel, // Используем выбранную модель
+        model: currentModel,
         messages: history[chatId],
         temperature: 0.8,
-        max_tokens: 2500
+        max_tokens: MAX_TOKENS
       })
     });
 
@@ -84,7 +141,7 @@ bot.on('text', async (ctx) => {
 
   } catch (error) {
     console.error("Ошибка:", error.message);
-    await ctx.reply(`Ошибка при обращении к ${currentModel}. Возможно, модель недоступна в OctaAPI.`);
+    await ctx.reply(`Ошибка при обращении к ${currentModel}. Возможно, модель недоступна или кончились токены.`);
   }
 });
 
@@ -92,6 +149,7 @@ bot.launch().then(() => {
   console.log("Бот запущен и готов к общению!");
 });
 
+// Фейковый веб-сервер для Render
 http.createServer((req, res) => {
   res.write("Бот работает");
   res.end();
