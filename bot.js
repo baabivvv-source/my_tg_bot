@@ -1,64 +1,28 @@
-import { Telegraf } from 'telegraf';
+import { Telegraf, Markup } from 'telegraf';
 import http from 'http';
 
 const TG_TOKEN = process.env.TELEGRAM_TOKEN;
 const API_KEY = process.env.OCTA_API_KEY;
 const API_URL = "https://octavapi.site/v1/chat/completions";
 
-// ============================================================
-// ОТРЯД МОДЕЛЕЙ (с ценами и рекомендациями)
-// ============================================================
 const MODELS = {
-  gpt: { 
-    id: "gpt-6.2-sol", 
-    price: "4x",
-    desc: "Универсал: код, логика, сложные задачи"
-  },
-  deepseek: { 
-    id: "deepseek-v4-flash", 
-    price: "1x",
-    desc: "Быстрый и дешевый: черновики, простые вопросы, перевод"
-  },
-  claude: { 
-    id: "claude-sonnet-5", 
-    price: "2.5x",
-    desc: "Литератор: красивые тексты, письма, эссе, душевность"
-  },
-  gemini: { 
-    id: "gemini-3.1-pro", 
-    price: "4x",
-    desc: "Аналитик: большие тексты, поиск фактов, резюме"
-  },
-  grok: { 
-    id: "grok-4.7", 
-    price: "3x",
-    desc: "Бунтарь: нестандартные идеи, юмор, острые мнения"
-  },
-  qwen: { 
-    id: "qwen-3.8-max", 
-    price: "5.5x",
-    desc: "Тяжеловес: сложная математика, логика, инженерия"
-  }
+  gpt: { id: "gpt-6.2-sol", price: "4x", desc: "Универсал: код, логика, сложные задачи" },
+  deepseek: { id: "deepseek-v4-flash", price: "1x", desc: "Быстрый и дешевый: черновики, простые вопросы, перевод" },
+  claude: { id: "claude-sonnet-5", price: "2.5x", desc: "Литератор: красивые тексты, письма, эссе, душевность" },
+  gemini: { id: "gemini-3.1-pro", price: "4x", desc: "Аналитик: большие тексты, поиск фактов, резюме" },
+  grok: { id: "grok-4.7", price: "3x", desc: "Бунтарь: нестандартные идеи, юмор, острые мнения" },
+  qwen: { id: "qwen-3.8-max", price: "5.5x", desc: "Тяжеловес: сложная математика, логика, инженерия" }
 };
 
-// Лимиты
 const MAX_MEMORY = 50;
 const MAX_TOKENS = 3000;
 const DEFAULT_ROOM = "room-1";
 
-const bot = new Telegraf(TG_TOKEN, {
-  handlerTimeout: 180_000
-});
+const bot = new Telegraf(TG_TOKEN, { handlerTimeout: 180_000 });
 
-// ============================================================
-// ХРАНИЛИЩА
-// ============================================================
-// rooms[chatId][roomName] = { history: [], model: id }
 const rooms = {};
-// activeRoom[chatId] = roomName
 const activeRoom = {};
 
-// ---------- Вспомогательные функции ----------
 function getRoom(chatId, roomName) {
   if (!rooms[chatId]) rooms[chatId] = {};
   if (!rooms[chatId][roomName]) {
@@ -84,6 +48,19 @@ function listRooms(chatId) {
   return rooms[chatId] ? Object.keys(rooms[chatId]) : [];
 }
 
+// ---------- Клавиатура комнат ----------
+function roomsKeyboard(chatId) {
+  const list = listRooms(chatId);
+  const active = getActiveRoom(chatId);
+  const rows = list.map(name => {
+    const mark = name === active ? "🟢 " : "";
+    return [Markup.button.callback(`${mark}${name}`, `switch:${name}`)];
+  });
+  rows.push([Markup.button.callback("➕ Новая комната", "room_new_hint")]);
+  rows.push([Markup.button.callback("🗑 Удалить комнату", "room_del_hint")]);
+  return Markup.inlineKeyboard(rows);
+}
+
 // ============================================================
 // КОМАНДЫ
 // ============================================================
@@ -91,19 +68,13 @@ function listRooms(chatId) {
 bot.start((ctx) => {
   ctx.reply(
     'Привет, Босс! Я твой ИИ-собеседник.\n\n' +
-    '🧩 Комнаты (контексты):\n' +
-    '/room_list — список комнат\n' +
-    '/room_new <имя> — создать комнату\n' +
-    '/room <имя> — переключиться\n' +
-    '/room_del <имя> — удалить комнату\n' +
-    '/room_current — показать активную\n\n' +
-    '🤖 Модели:\n' +
-    '/model_gpt — GPT (4x)\n' +
-    '/model_deepseek — DeepSeek (1x)\n' +
-    '/model_claude — Claude (2.5x)\n' +
-    '/model_gemini — Gemini (4x)\n' +
-    '/model_grok — Grok (3x)\n' +
-    '/model_qwen — Qwen (5.5x)\n\n' +
+    '🧩 Комнаты:\n' +
+    '/room_list — меню комнат (кнопки)\n' +
+    '/room_new <имя> — создать\n' +
+    '/room <имя> — переключить\n' +
+    '/room_del <имя> — удалить\n' +
+    '/room_current — активная комната\n\n' +
+    '🤖 Модели: /model_gpt, /model_deepseek, /model_claude, /model_gemini, /model_grok, /model_qwen\n\n' +
     'Сброс памяти комнаты: /reset'
   );
 });
@@ -112,31 +83,25 @@ bot.command('help', (ctx) => {
   const list = Object.entries(MODELS)
     .map(([name, m]) => `• ${name.toUpperCase()} (${m.id}, ${m.price}) — ${m.desc}`)
     .join('\n');
-  ctx.reply('📋 Кто для чего:\n' + list + '\n\nКомнаты: /room_list, /room_new <имя>, /room <имя>, /room_del <имя>\nСброс: /reset');
+  ctx.reply('📋 Кто для чего:\n' + list + '\n\nКомнаты: /room_list\nСброс: /reset');
 });
 
-// --- Комнаты ---
+// --- Комнаты (текстовые команды) ---
 bot.command('room_list', (ctx) => {
   const chatId = ctx.chat.id;
   const list = listRooms(chatId);
   if (list.length === 0) return ctx.reply('Комнат пока нет. Создай первую: /room_new room-1');
-  const active = getActiveRoom(chatId);
-  const out = list.map(name => {
-    const r = rooms[chatId][name];
-    const mark = name === active ? '🟢' : '⚪️';
-    return `${mark} ${name} — сообщений: ${Math.max(0, r.history.length - 1)}, модель: ${r.model}`;
-  }).join('\n');
-  ctx.reply('🧩 Комнаты:\n' + out);
+  ctx.reply('🧩 Выбери комнату:', roomsKeyboard(chatId));
 });
 
 bot.command('room_new', (ctx) => {
   const chatId = ctx.chat.id;
   const name = ctx.message.text.split(' ').slice(1).join(' ').trim();
-  if (!name) return ctx.reply('Использование: /room_new <имя> (например, /room_new room-1)');
+  if (!name) return ctx.reply('Использование: /room_new <имя> (например, /room_new room-2)');
   if (rooms[chatId] && rooms[chatId][name]) return ctx.reply(`Комната «${name}» уже существует.`);
   getRoom(chatId, name);
   activeRoom[chatId] = name;
-  ctx.reply(`✅ Создана и активирована комната «${name}».`);
+  ctx.reply(`✅ Создана и активирована комната «${name}».`, roomsKeyboard(chatId));
 });
 
 bot.command('room', (ctx) => {
@@ -145,7 +110,7 @@ bot.command('room', (ctx) => {
   if (!name) return ctx.reply('Использование: /room <имя>');
   if (!rooms[chatId] || !rooms[chatId][name]) return ctx.reply(`Комнаты «${name}» нет. Список: /room_list`);
   activeRoom[chatId] = name;
-  ctx.reply(`🟢 Переключено на комнату «${name}».`);
+  ctx.reply(`🟢 Переключено на комнату «${name}».`, roomsKeyboard(chatId));
 });
 
 bot.command('room_del', (ctx) => {
@@ -156,7 +121,7 @@ bot.command('room_del', (ctx) => {
   if (name === DEFAULT_ROOM) return ctx.reply('Нельзя удалить базовую комнату.');
   delete rooms[chatId][name];
   if (activeRoom[chatId] === name) activeRoom[chatId] = DEFAULT_ROOM;
-  ctx.reply(`🗑 Комната «${name}» удалена.`);
+  ctx.reply(`🗑 Комната «${name}» удалена.`, roomsKeyboard(chatId));
 });
 
 bot.command('room_current', (ctx) => {
@@ -166,7 +131,7 @@ bot.command('room_current', (ctx) => {
   ctx.reply(`🟢 Активная комната: «${name}»\nМодель: ${r.model}\nСообщений в памяти: ${Math.max(0, r.history.length - 1)}`);
 });
 
-// --- Сброс памяти активной комнаты ---
+// --- Сброс ---
 bot.command('reset', (ctx) => {
   const chatId = ctx.chat.id;
   const name = getActiveRoom(chatId);
@@ -175,7 +140,7 @@ bot.command('reset', (ctx) => {
   ctx.reply(`🧠 Память комнаты «${name}» очищена!`);
 });
 
-// --- Переключение модели в активной комнате ---
+// --- Модели ---
 Object.keys(MODELS).forEach(modelName => {
   bot.command(`model_${modelName}`, (ctx) => {
     const chatId = ctx.chat.id;
@@ -185,6 +150,34 @@ Object.keys(MODELS).forEach(modelName => {
     r.model = m.id;
     ctx.reply(`✅ Комната «${roomName}»: модель ${modelName.toUpperCase()} (${m.id}) — цена ${m.price}\n👉 ${m.desc}`);
   });
+});
+
+// ============================================================
+// ИНЛАЙН-КНОПКИ (CALLBACK)
+// ============================================================
+
+// Переключение комнаты
+bot.action(/^switch:(.+)$/, async (ctx) => {
+  const chatId = ctx.chat.id;
+  const name = ctx.match[1];
+  if (!rooms[chatId] || !rooms[chatId][name]) {
+    return ctx.answerCbQuery('Комната не найдена', { show_alert: true });
+  }
+  activeRoom[chatId] = name;
+  await ctx.answerCbQuery(`Переключено на «${name}»`);
+  await ctx.editMessageText(`🟢 Активная комната: «${name}»`, roomsKeyboard(chatId));
+});
+
+// Подсказка про создание
+bot.action('room_new_hint', async (ctx) => {
+  await ctx.answerCbQuery();
+  ctx.reply('Чтобы создать комнату, напиши:\n/room_new <имя>\nНапример: /room_new отпуск');
+});
+
+// Подсказка про удаление
+bot.action('room_del_hint', async (ctx) => {
+  await ctx.answerCbQuery();
+  ctx.reply('Чтобы удалить комнату, напиши:\n/room_del <имя>\nНапример: /room_del отпуск');
 });
 
 // ============================================================
@@ -223,7 +216,6 @@ bot.on('text', async (ctx) => {
     });
 
     const data = await response.json();
-    
     if (!response.ok) throw new Error(data.error?.message || "Ошибка API");
 
     const reply = data.choices[0].message.content;
@@ -241,7 +233,6 @@ bot.launch().then(() => {
   console.log("Бот запущен и готов к общению!");
 });
 
-// Фейковый веб-сервер для Render
 http.createServer((req, res) => {
   res.write("Бот работает");
   res.end();
