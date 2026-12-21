@@ -7,14 +7,14 @@ const API_URL = "https://octavapi.site/v1/chat/completions";
 
 const MODELS = {
   gpt: { id: "gpt-6.2-sol", price: "4x", desc: "Универсал: код, логика, сложные задачи" },
-  deepseek: { id: "deepseek-v4-flash", price: "1x", desc: "Быстрый и дешевый: черновики, простые вопросы, перевод" },
+  deepseek: { id: "deepseek-v4-flash-uncensored", price: "1x", desc: "Быстрый и дешевый: черновики, простые вопросы, перевод" },
   claude: { id: "claude-sonnet-5", price: "2.5x", desc: "Литератор: красивые тексты, письма, эссе, душевность" },
   gemini: { id: "gemini-3.1-pro", price: "4x", desc: "Аналитик: большие тексты, поиск фактов, резюме" },
   grok: { id: "grok-4.7", price: "3x", desc: "Бунтарь: нестандартные идеи, юмор, острые мнения" },
   qwen: { id: "qwen-3.8-max", price: "5.5x", desc: "Тяжеловес: сложная математика, логика, инженерия" }
 };
 
-const MAX_MEMORY = 50;
+const MAX_MEMORY = 1000;
 const MAX_TOKENS = 3000;
 const DEFAULT_ROOM = "room-1";
 
