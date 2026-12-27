@@ -4,7 +4,6 @@ import fs from 'fs';
 import path from 'path';
 import pdfParse from 'pdf-parse';
 import mammoth from 'mammoth';
-import { search, SafeSearchType } from 'duck-duck-scrape';
 
 const TG_TOKEN = process.env.TELEGRAM_TOKEN;
 const API_KEY = process.env.OCTA_API_KEY;
@@ -118,31 +117,14 @@ async function askAI(messages, model) {
   return { reply, usage };
 }
 
-// ---------- Поиск DuckDuckGo ----------
-async function webSearch(query) {
-  try {
-    const results = await search(query, { safeSearch: SafeSearchType.STRICT });
-    if (!results || results.noResults || !results.results.length) return null;
-    return results.results.slice(0, 3).map(r => ({
-      title: r.title,
-      url: r.url,
-      snippet: r.description || r.snippet || ''
-    }));
-  } catch (e) {
-    console.error('DuckDuckGo error:', e.message);
-    return null;
-  }
-}
-
 // ============================================================
 // КОМАНДЫ
 // ============================================================
 bot.start((ctx) => {
   ctx.reply(
     'Привет, Босс! Я твой ИИ-собеседник.\n\n' +
-    'Нажми /menu, чтобы открыть главное меню.\n' +
-    'Поиск в интернете: /web <запрос>\n' +
-    'Например: /web курс доллара сегодня'
+    'Нажми /menu, чтобы открыть главное меню с кнопками.\n' +
+    'Или используй команды: /room_list, /stats, /reset, /help'
   );
 });
 
@@ -150,46 +132,12 @@ bot.command('help', (ctx) => {
   const list = Object.entries(MODELS)
     .map(([name, m]) => `• ${name.toUpperCase()} (${m.id}, ${m.price}) — ${m.desc}`)
     .join('\n');
-  ctx.reply('📋 Кто для чего:\n' + list + '\n\nПоиск: /web <запрос>\nГлавное меню: /menu\nСброс: /reset');
+  ctx.reply('📋 Кто для чего:\n' + list + '\n\nГлавное меню: /menu\nСброс: /reset');
 });
 
+// --- Главное меню ---
 bot.command('menu', (ctx) => {
   ctx.reply('🎛 Главное меню:', mainMenuKeyboard());
-});
-
-// --- Поиск ---
-bot.command('web', async (ctx) => {
-  const chatId = ctx.chat.id;
-  const query = ctx.message.text.split(' ').slice(1).join(' ').trim();
-  if (!query) return ctx.reply('Использование: /web <запрос>\nНапример: /web курс доллара сегодня');
-
-  await ctx.sendChatAction('typing');
-  const results = await webSearch(query);
-  if (!results) return ctx.reply('Поиск ничего не нашёл. Попробуй переформулировать запрос.');
-
-  const roomName = getActiveRoom(chatId);
-  const r = rooms[chatId][roomName];
-
-  const context = results
-    .map((res, i) => `${i + 1}. ${res.title} — ${res.snippet} (${res.url})`)
-    .join('\n');
-
-  const userMessage = `Пользователь спрашивает: «${query}»\n\nВот результаты поиска в интернете:\n${context}\n\nОтветь на вопрос, опираясь на эти результаты, и укажи источники (номера).`;
-
-  r.history.push({ role: "user", content: userMessage });
-  if (r.history.length > MAX_MEMORY + 1) {
-    r.history = [r.history[0], ...r.history.slice(-MAX_MEMORY)];
-  }
-
-  try {
-    const { reply, usage } = await askAI(r.history, r.model);
-    r.history.push({ role: "assistant", content: reply });
-    r.totalTokens = (r.totalTokens || 0) + (usage.total_tokens || 0);
-    await ctx.reply(reply);
-  } catch (error) {
-    console.error("Ошибка поиска:", error.message);
-    await ctx.reply(`Поиск нашёл результаты, но модель не ответила: ${error.message}`);
-  }
 });
 
 // --- Комнаты ---
@@ -424,6 +372,7 @@ bot.action('menu_system', async (ctx) => {
   );
 });
 
+// Переключение комнаты
 bot.action(/^switch:(.+)$/, async (ctx) => {
   const chatId = ctx.chat.id;
   const name = ctx.match[1];
@@ -435,6 +384,7 @@ bot.action(/^switch:(.+)$/, async (ctx) => {
   await ctx.editMessageText(`🟢 Активная комната: «${name}»`, roomsKeyboard(chatId));
 });
 
+// Переключение модели
 bot.action(/^setmodel:(.+)$/, async (ctx) => {
   const chatId = ctx.chat.id;
   const modelName = ctx.match[1];
@@ -571,10 +521,6 @@ bot.on('photo', async (ctx) => {
 bot.launch().then(() => {
   console.log("Бот запущен и готов к общению!");
 });
-
-// Graceful shutdown
-process.once('SIGINT', () => bot.stop('SIGINT'));
-process.once('SIGTERM', () => bot.stop('SIGTERM'));
 
 http.createServer((req, res) => {
   res.write("Бот работает");
