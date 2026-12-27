@@ -9,9 +9,6 @@ const TG_TOKEN = process.env.TELEGRAM_TOKEN;
 const API_KEY = process.env.OCTA_API_KEY;
 const API_URL = "https://octavapi.site/v1/chat/completions";
 
-// ============================================================
-// МОДЕЛИ
-// ============================================================
 const MODELS = {
   gpt: { id: "gpt-6.2-sol", price: "4x", desc: "Универсал: код, логика, сложные задачи" },
   deepseek: { id: "deepseek-v4-flash", price: "1x", desc: "Быстрый и дешевый: черновики, простые вопросы, перевод" },
@@ -27,13 +24,9 @@ const DEFAULT_ROOM = "room-1";
 
 const bot = new Telegraf(TG_TOKEN, { handlerTimeout: 180_000 });
 
-// ============================================================
-// ХРАНИЛИЩА
-// ============================================================
 const rooms = {};
 const activeRoom = {};
 
-// ---------- Вспомогательные функции ----------
 function getRoom(chatId, roomName) {
   if (!rooms[chatId]) rooms[chatId] = {};
   if (!rooms[chatId][roomName]) {
@@ -61,7 +54,7 @@ function listRooms(chatId) {
   return rooms[chatId] ? Object.keys(rooms[chatId]) : [];
 }
 
-// ---------- Клавиатура комнат ----------
+// ---------- Клавиатуры ----------
 function roomsKeyboard(chatId) {
   const list = listRooms(chatId);
   const active = getActiveRoom(chatId);
@@ -71,7 +64,35 @@ function roomsKeyboard(chatId) {
   });
   rows.push([Markup.button.callback("➕ Новая комната", "room_new_hint")]);
   rows.push([Markup.button.callback("🗑 Удалить комнату", "room_del_hint")]);
+  rows.push([Markup.button.callback("⬅️ Назад", "menu_main")]);
   return Markup.inlineKeyboard(rows);
+}
+
+function modelsKeyboard(chatId) {
+  const roomName = getActiveRoom(chatId);
+  const r = rooms[chatId][roomName];
+  const rows = Object.entries(MODELS).map(([name, m]) => {
+    const mark = r.model === m.id ? "🟢 " : "";
+    return [Markup.button.callback(`${mark}${name.toUpperCase()} (${m.price})`, `setmodel:${name}`)];
+  });
+  rows.push([Markup.button.callback("⬅️ Назад", "menu_main")]);
+  return Markup.inlineKeyboard(rows);
+}
+
+function mainMenuKeyboard() {
+  return Markup.inlineKeyboard([
+    [Markup.button.callback("🧩 Комнаты", "menu_rooms")],
+    [Markup.button.callback("🤖 Модели", "menu_models")],
+    [Markup.button.callback("📊 Статистика", "menu_stats")],
+    [Markup.button.callback("🧠 Сброс памяти", "menu_reset")],
+    [Markup.button.callback("📝 Резюме", "menu_summary")],
+    [Markup.button.callback("📤 Экспорт", "menu_export")],
+    [Markup.button.callback("⚙️ Системный промпт", "menu_system")]
+  ]);
+}
+
+function backKeyboard() {
+  return Markup.inlineKeyboard([[Markup.button.callback("⬅️ Назад", "menu_main")]]);
 }
 
 // ---------- Универсальный вызов ИИ ----------
@@ -89,10 +110,8 @@ async function askAI(messages, model) {
       max_tokens: MAX_TOKENS
     })
   });
-
   const data = await response.json();
   if (!response.ok) throw new Error(data.error?.message || "Ошибка API");
-
   const reply = data.choices[0].message.content;
   const usage = data.usage || {};
   return { reply, usage };
@@ -101,18 +120,11 @@ async function askAI(messages, model) {
 // ============================================================
 // КОМАНДЫ
 // ============================================================
-
 bot.start((ctx) => {
   ctx.reply(
     'Привет, Босс! Я твой ИИ-собеседник.\n\n' +
-    '🧩 Комнаты: /room_list, /room_new <имя>, /room <имя>, /room_del <имя>, /room_current\n' +
-    '📊 Статистика: /stats\n' +
-    '📤 Экспорт: /export\n' +
-    '🧠 Системный промпт: /system <текст>\n' +
-    '📝 Резюме: /summary\n' +
-    '⏰ Напоминание: /remind 2h текст\n' +
-    '🤖 Модели: /model_gpt, /model_deepseek, /model_claude, /model_gemini, /model_grok, /model_qwen\n\n' +
-    'Сброс памяти: /reset'
+    'Нажми /menu, чтобы открыть главное меню с кнопками.\n' +
+    'Или используй команды: /room_list, /stats, /reset, /help'
   );
 });
 
@@ -120,7 +132,12 @@ bot.command('help', (ctx) => {
   const list = Object.entries(MODELS)
     .map(([name, m]) => `• ${name.toUpperCase()} (${m.id}, ${m.price}) — ${m.desc}`)
     .join('\n');
-  ctx.reply('📋 Кто для чего:\n' + list + '\n\nКоманды: /room_list, /stats, /export, /system, /summary, /remind\nСброс: /reset');
+  ctx.reply('📋 Кто для чего:\n' + list + '\n\nГлавное меню: /menu\nСброс: /reset');
+});
+
+// --- Главное меню ---
+bot.command('menu', (ctx) => {
+  ctx.reply('🎛 Главное меню:', mainMenuKeyboard());
 });
 
 // --- Комнаты ---
@@ -165,7 +182,7 @@ bot.command('room_current', (ctx) => {
   const chatId = ctx.chat.id;
   const name = getActiveRoom(chatId);
   const r = rooms[chatId][name];
-  ctx.reply(`🟢 Активная комната: «${name}»\nМодель: ${r.model}\nСообщений в памяти: ${Math.max(0, r.history.length - 1)}\nПотрачено токенов: ${r.totalTokens || 0}`);
+  ctx.reply(`🟢 Активная комната: «${name}»\nМодель: ${r.model}\nСообщений: ${Math.max(0, r.history.length - 1)}\nТокенов: ${r.totalTokens || 0}`);
 });
 
 // --- Сброс ---
@@ -271,8 +288,91 @@ bot.command('remind', (ctx) => {
 });
 
 // ============================================================
-// ИНЛАЙН-КНОПКИ
+// CALLBACKS МЕНЮ
 // ============================================================
+bot.action('menu_main', async (ctx) => {
+  await ctx.answerCbQuery();
+  await ctx.editMessageText('🎛 Главное меню:', mainMenuKeyboard());
+});
+
+bot.action('menu_rooms', async (ctx) => {
+  await ctx.answerCbQuery();
+  const chatId = ctx.chat.id;
+  await ctx.editMessageText('🧩 Выбери комнату:', roomsKeyboard(chatId));
+});
+
+bot.action('menu_models', async (ctx) => {
+  await ctx.answerCbQuery();
+  const chatId = ctx.chat.id;
+  await ctx.editMessageText('🤖 Выбери модель для активной комнаты:', modelsKeyboard(chatId));
+});
+
+bot.action('menu_stats', async (ctx) => {
+  await ctx.answerCbQuery();
+  const chatId = ctx.chat.id;
+  const roomName = getActiveRoom(chatId);
+  const r = rooms[chatId][roomName];
+  const count = Math.max(0, r.history.length - 1);
+  const text = `📊 Статистика комнаты «${roomName}»\n🤖 Модель: ${r.model}\n💬 Сообщений: ${count} / ${MAX_MEMORY}\n🔢 Токенов: ${r.totalTokens || 0}`;
+  await ctx.editMessageText(text, backKeyboard());
+});
+
+bot.action('menu_reset', async (ctx) => {
+  await ctx.answerCbQuery();
+  const chatId = ctx.chat.id;
+  const roomName = getActiveRoom(chatId);
+  const r = rooms[chatId][roomName];
+  r.history = [{ role: "system", content: r.systemPrompt }];
+  await ctx.editMessageText(`🧠 Память комнаты «${roomName}» очищена!`, backKeyboard());
+});
+
+bot.action('menu_summary', async (ctx) => {
+  await ctx.answerCbQuery();
+  const chatId = ctx.chat.id;
+  const roomName = getActiveRoom(chatId);
+  const r = rooms[chatId][roomName];
+  if (r.history.length <= 1) {
+    return ctx.editMessageText('В комнате пока нечего резюмировать.', backKeyboard());
+  }
+  await ctx.editMessageText('📝 Генерирую резюме...');
+  try {
+    const summaryPrompt = [
+      { role: "system", content: "Сделай краткое резюме диалога (5-10 пунктов) на русском языке." },
+      ...r.history.slice(1)
+    ];
+    const { reply, usage } = await askAI(summaryPrompt, r.model);
+    r.totalTokens = (r.totalTokens || 0) + (usage.total_tokens || 0);
+    await ctx.editMessageText(`📝 Резюме комнаты «${roomName}»:\n\n${reply}`, backKeyboard());
+  } catch (e) {
+    await ctx.editMessageText(`Ошибка: ${e.message}`, backKeyboard());
+  }
+});
+
+bot.action('menu_export', async (ctx) => {
+  await ctx.answerCbQuery();
+  const chatId = ctx.chat.id;
+  const roomName = getActiveRoom(chatId);
+  const r = rooms[chatId][roomName];
+  const lines = r.history.map(m => {
+    const who = m.role === "user" ? "Ты" : m.role === "assistant" ? "ИИ" : "Система";
+    return `[${who}]: ${m.content}`;
+  }).join('\n');
+  const fileName = `export_${roomName.replace(/[^a-zA-Z0-9_-]/g, "_")}.txt`;
+  const filePath = path.join("/tmp", fileName);
+  fs.writeFileSync(filePath, lines, "utf8");
+  await ctx.replyWithDocument({ source: filePath, filename: fileName });
+  fs.unlinkSync(filePath);
+});
+
+bot.action('menu_system', async (ctx) => {
+  await ctx.answerCbQuery();
+  await ctx.editMessageText(
+    '⚙️ Чтобы задать системный промпт, напиши:\n/system <текст>\n\nНапример:\n/system Ты — диетолог. Отвечай с заботой и без осуждения.',
+    backKeyboard()
+  );
+});
+
+// Переключение комнаты
 bot.action(/^switch:(.+)$/, async (ctx) => {
   const chatId = ctx.chat.id;
   const name = ctx.match[1];
@@ -282,6 +382,19 @@ bot.action(/^switch:(.+)$/, async (ctx) => {
   activeRoom[chatId] = name;
   await ctx.answerCbQuery(`Переключено на «${name}»`);
   await ctx.editMessageText(`🟢 Активная комната: «${name}»`, roomsKeyboard(chatId));
+});
+
+// Переключение модели
+bot.action(/^setmodel:(.+)$/, async (ctx) => {
+  const chatId = ctx.chat.id;
+  const modelName = ctx.match[1];
+  const m = MODELS[modelName];
+  if (!m) return ctx.answerCbQuery('Модель не найдена', { show_alert: true });
+  const roomName = getActiveRoom(chatId);
+  const r = rooms[chatId][roomName];
+  r.model = m.id;
+  await ctx.answerCbQuery(`Модель: ${modelName.toUpperCase()}`);
+  await ctx.editMessageText(`✅ Комната «${roomName}»: модель ${modelName.toUpperCase()} (${m.id}) — цена ${m.price}\n👉 ${m.desc}`, backKeyboard());
 });
 
 bot.action('room_new_hint', async (ctx) => {
@@ -300,20 +413,17 @@ bot.action('room_del_hint', async (ctx) => {
 bot.on('text', async (ctx) => {
   const chatId = ctx.chat.id;
   const text = ctx.message.text;
-
   if (text.startsWith('/')) return;
 
   const roomName = getActiveRoom(chatId);
   const r = rooms[chatId][roomName];
 
   r.history.push({ role: "user", content: text });
-
   if (r.history.length > MAX_MEMORY + 1) {
     r.history = [r.history[0], ...r.history.slice(-MAX_MEMORY)];
   }
 
   await ctx.sendChatAction('typing');
-
   try {
     const { reply, usage } = await askAI(r.history, r.model);
     r.history.push({ role: "assistant", content: reply });
@@ -326,14 +436,13 @@ bot.on('text', async (ctx) => {
 });
 
 // ============================================================
-// ДОКУМЕНТЫ (PDF / DOCX / TXT)
+// ДОКУМЕНТЫ
 // ============================================================
 bot.on('document', async (ctx) => {
   const chatId = ctx.chat.id;
   const doc = ctx.message.document;
   const fileName = doc.file_name || 'file';
   const ext = path.extname(fileName).toLowerCase();
-
   await ctx.sendChatAction('typing');
 
   try {
@@ -342,17 +451,10 @@ bot.on('document', async (ctx) => {
     const buffer = Buffer.from(await response.arrayBuffer());
 
     let text = '';
-    if (ext === '.txt' || ext === '.md') {
-      text = buffer.toString('utf8');
-    } else if (ext === '.pdf') {
-      const parsed = await pdfParse(buffer);
-      text = parsed.text;
-    } else if (ext === '.docx') {
-      const result = await mammoth.extractRawText({ buffer });
-      text = result.value;
-    } else {
-      return ctx.reply('Пока поддерживаются только .txt, .md, .pdf, .docx');
-    }
+    if (ext === '.txt' || ext === '.md') text = buffer.toString('utf8');
+    else if (ext === '.pdf') text = (await pdfParse(buffer)).text;
+    else if (ext === '.docx') text = (await mammoth.extractRawText({ buffer })).value;
+    else return ctx.reply('Пока поддерживаются только .txt, .md, .pdf, .docx');
 
     text = text.trim();
     if (!text) return ctx.reply('В файле не удалось найти текст.');
@@ -371,7 +473,6 @@ bot.on('document', async (ctx) => {
     r.totalTokens = (r.totalTokens || 0) + (usage.total_tokens || 0);
 
     await ctx.reply(`📄 Файл «${fileName}» прочитан.\n\n${reply}`);
-
   } catch (error) {
     console.error("Ошибка документа:", error.message);
     await ctx.reply(`Не удалось обработать файл: ${error.message}`);
@@ -385,7 +486,6 @@ bot.on('photo', async (ctx) => {
   const chatId = ctx.chat.id;
   const photos = ctx.message.photo;
   const largest = photos[photos.length - 1];
-
   await ctx.sendChatAction('typing');
 
   try {
@@ -409,7 +509,6 @@ bot.on('photo', async (ctx) => {
     r.totalTokens = (r.totalTokens || 0) + (usage.total_tokens || 0);
 
     await ctx.reply(reply);
-
   } catch (error) {
     console.error("Ошибка фото:", error.message);
     await ctx.reply(`Не удалось обработать изображение: ${error.message}`);
