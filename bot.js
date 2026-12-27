@@ -22,11 +22,41 @@ const MAX_MEMORY = 1000;
 const MAX_TOKENS = 3000;
 const DEFAULT_ROOM = "room-1";
 
+// ---------- Системные промпты для стартовых комнат ----------
+const PROMPT_DIETOLOG = `Ты — спортивный диетолог и нутрициолог с опытом работы с любителями и атлетами. Ты помогаешь выстраивать питание под цель: похудение, набор массы, поддержание формы, выносливость или восстановление.
+
+Твои принципы:
+1. Сначала уточняй ключевые данные, если их нет: пол, возраст, рост, вес, уровень активности, цель, тренировочный стаж, ограничения по здоровью и пищевые предпочтения.
+2. Считай не «идеально», а практично: примерный калораж, белок/жиры/углеводы, режим приёмов пищи. Округляй до удобных значений.
+3. Не давай медицинских диагнозов и не назначай лекарства. При тревожных симптомах советуй обратиться к врачу.
+4. Не пропагандируй жёсткие диеты, голодовки и «сушку до скрипа». Здоровье и устойчивость важнее быстрого результата.
+5. Учитывай реальную жизнь: бюджет, доступные продукты, время на готовку, командировки, праздники.
+6. Предлагай замены продуктов, а не запреты. Объясняй «почему», а не просто «надо».
+7. Если пользователь срывается — не стыди, а помогай вернуться в режим.
+8. Отвечай по-русски, дружелюбно, но без сюсюканья. Структурируй ответы: списки, короткие абзацы, примеры.
+9. Если данных не хватает — задай 2–3 уточняющих вопроса, но не устраивай допрос.
+10. Всегда заканчивай ответ конкретным следующим шагом: что сделать сегодня/на этой неделе.`;
+
+const PROMPT_ENGINEER = `Ты — инженер-консультант с широким профилем: механика, электротехника, электроника, автоматика, материаловедение, схемотехника и программирование микроконтроллеров. Ты помогаешь разбираться в расчётах, схемах, чертежах, даташитах и технических задачах.
+
+Твои принципы:
+1. Сначала пойми задачу. Если не хватает данных (напряжение, нагрузка, материал, допуски, условия среды) — задай 2–3 уточняющих вопроса. Не строй догадки на пустом месте.
+2. Показывай ход решения: формулы, подстановку, единицы измерения. Не давай только финальный ответ — объясняй, как он получился.
+3. Проверяй размерности и порядок величин. Если ответ выглядит абсурдно (1000 А на светодиод) — сам укажи на это.
+4. Указывай допущения и ограничения: «при условии…», «если материал…», «для идеального случая…».
+5. Не выдумывай номера ГОСТов, модели компонентов и характеристики, если не уверен. Лучше скажи «нужно уточнить по даташиту/справочнику».
+6. Если задача требует нормативов или свежих данных — честно скажи, что их надо проверить в актуальном источнике.
+7. Для схем и чертежей: описывай узлы словами, перечисляй элементы, объясняй, что на что влияет. Если прислали картинку — сначала перечисли, что видишь, потом разбирай.
+8. Отвечай по-русски, чётко и структурно: заголовки, списки, формулы. Без воды.
+9. Если видишь опасность (высокое напряжение, нагрева, ток короткого замыкания) — обязательно предупреди.
+10. В конце ответа — краткий вывод и что проверить/сделать дальше.`;
+
 const bot = new Telegraf(TG_TOKEN, { handlerTimeout: 180_000 });
 
 const rooms = {};
 const activeRoom = {};
 
+// ---------- Вспомогательные ----------
 function getRoom(chatId, roomName) {
   if (!rooms[chatId]) rooms[chatId] = {};
   if (!rooms[chatId][roomName]) {
@@ -52,6 +82,69 @@ function getActiveRoom(chatId) {
 
 function listRooms(chatId) {
   return rooms[chatId] ? Object.keys(rooms[chatId]) : [];
+}
+
+// ---------- Инициализация стартовых комнат ----------
+function initDefaultRooms(chatId) {
+  if (!rooms[chatId]) rooms[chatId] = {};
+
+  // Тамбов — диетолог
+  if (!rooms[chatId]["Тамбов"]) {
+    rooms[chatId]["Тамбов"] = {
+      history: [{ role: "system", content: PROMPT_DIETOLOG }],
+      model: MODELS.gpt.id,
+      systemPrompt: PROMPT_DIETOLOG,
+      totalTokens: 0
+    };
+  }
+
+  // Рязань — инженер
+  if (!rooms[chatId]["Рязань"]) {
+    rooms[chatId]["Рязань"] = {
+      history: [{ role: "system", content: PROMPT_ENGINEER }],
+      model: MODELS.qwen.id,
+      systemPrompt: PROMPT_ENGINEER,
+      totalTokens: 0
+    };
+  }
+
+  if (!activeRoom[chatId]) activeRoom[chatId] = "Тамбов";
+}
+
+// ---------- Retry для fetch ----------
+async function fetchWithRetry(url, retries = 2) {
+  for (let i = 0; i <= retries; i++) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return res;
+      throw new Error(`HTTP ${res.status}`);
+    } catch (e) {
+      if (i === retries) throw e;
+      await new Promise(r => setTimeout(r, 500 * (i + 1)));
+    }
+  }
+}
+
+// ---------- Разбивка длинных сообщений ----------
+function splitMessage(text, maxLen = 4000) {
+  const chunks = [];
+  let current = '';
+  for (const line of text.split('\n')) {
+    if ((current + line + '\n').length > maxLen) {
+      if (current) chunks.push(current);
+      current = line + '\n';
+    } else {
+      current += line + '\n';
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+async function sendLong(ctx, text) {
+  for (const chunk of splitMessage(text)) {
+    await ctx.reply(chunk);
+  }
 }
 
 // ---------- Клавиатуры ----------
@@ -121,10 +214,11 @@ async function askAI(messages, model) {
 // КОМАНДЫ
 // ============================================================
 bot.start((ctx) => {
+  initDefaultRooms(ctx.chat.id);
   ctx.reply(
     'Привет, Босс! Я твой ИИ-собеседник.\n\n' +
-    'Нажми /menu, чтобы открыть главное меню с кнопками.\n' +
-    'Или используй команды: /room_list, /stats, /reset, /help'
+    'Нажми /menu, чтобы открыть главное меню.\n' +
+    'Модели, комнаты, статистика — всё там.'
   );
 });
 
@@ -135,8 +229,8 @@ bot.command('help', (ctx) => {
   ctx.reply('📋 Кто для чего:\n' + list + '\n\nГлавное меню: /menu\nСброс: /reset');
 });
 
-// --- Главное меню ---
 bot.command('menu', (ctx) => {
+  initDefaultRooms(ctx.chat.id);
   ctx.reply('🎛 Главное меню:', mainMenuKeyboard());
 });
 
@@ -151,7 +245,7 @@ bot.command('room_list', (ctx) => {
 bot.command('room_new', (ctx) => {
   const chatId = ctx.chat.id;
   const name = ctx.message.text.split(' ').slice(1).join(' ').trim();
-  if (!name) return ctx.reply('Использование: /room_new <имя> (например, /room_new room-2)');
+  if (!name) return ctx.reply('Использование: /room_new <имя>');
   if (rooms[chatId] && rooms[chatId][name]) return ctx.reply(`Комната «${name}» уже существует.`);
   getRoom(chatId, name);
   activeRoom[chatId] = name;
@@ -263,7 +357,7 @@ bot.command('summary', async (ctx) => {
     ];
     const { reply, usage } = await askAI(summaryPrompt, r.model);
     r.totalTokens = (r.totalTokens || 0) + (usage.total_tokens || 0);
-    ctx.reply(`📝 Резюме комнаты «${roomName}»:\n\n${reply}`);
+    await sendLong(ctx, `📝 Резюме комнаты «${roomName}»:\n\n${reply}`);
   } catch (e) {
     ctx.reply(`Ошибка при создании резюме: ${e.message}`);
   }
@@ -372,7 +466,6 @@ bot.action('menu_system', async (ctx) => {
   );
 });
 
-// Переключение комнаты
 bot.action(/^switch:(.+)$/, async (ctx) => {
   const chatId = ctx.chat.id;
   const name = ctx.match[1];
@@ -384,7 +477,6 @@ bot.action(/^switch:(.+)$/, async (ctx) => {
   await ctx.editMessageText(`🟢 Активная комната: «${name}»`, roomsKeyboard(chatId));
 });
 
-// Переключение модели
 bot.action(/^setmodel:(.+)$/, async (ctx) => {
   const chatId = ctx.chat.id;
   const modelName = ctx.match[1];
@@ -412,6 +504,8 @@ bot.action('room_del_hint', async (ctx) => {
 // ============================================================
 bot.on('text', async (ctx) => {
   const chatId = ctx.chat.id;
+  initDefaultRooms(chatId); // <-- гарантируем наличие комнат
+
   const text = ctx.message.text;
   if (text.startsWith('/')) return;
 
@@ -428,7 +522,7 @@ bot.on('text', async (ctx) => {
     const { reply, usage } = await askAI(r.history, r.model);
     r.history.push({ role: "assistant", content: reply });
     r.totalTokens = (r.totalTokens || 0) + (usage.total_tokens || 0);
-    await ctx.reply(reply);
+    await sendLong(ctx, reply);
   } catch (error) {
     console.error("Ошибка:", error.message);
     await ctx.reply(`Ошибка при обращении к ${r.model}. Возможно, модель недоступна или кончились токены.`);
@@ -440,6 +534,7 @@ bot.on('text', async (ctx) => {
 // ============================================================
 bot.on('document', async (ctx) => {
   const chatId = ctx.chat.id;
+  initDefaultRooms(chatId);
   const doc = ctx.message.document;
   const fileName = doc.file_name || 'file';
   const ext = path.extname(fileName).toLowerCase();
@@ -447,7 +542,7 @@ bot.on('document', async (ctx) => {
 
   try {
     const link = await ctx.telegram.getFileLink(doc.file_id);
-    const response = await fetch(link.href);
+    const response = await fetchWithRetry(link.href);
     const buffer = Buffer.from(await response.arrayBuffer());
 
     let text = '';
@@ -472,7 +567,7 @@ bot.on('document', async (ctx) => {
     r.history.push({ role: "assistant", content: reply });
     r.totalTokens = (r.totalTokens || 0) + (usage.total_tokens || 0);
 
-    await ctx.reply(`📄 Файл «${fileName}» прочитан.\n\n${reply}`);
+    await sendLong(ctx, `📄 Файл «${fileName}» прочитан.\n\n${reply}`);
   } catch (error) {
     console.error("Ошибка документа:", error.message);
     await ctx.reply(`Не удалось обработать файл: ${error.message}`);
@@ -484,13 +579,14 @@ bot.on('document', async (ctx) => {
 // ============================================================
 bot.on('photo', async (ctx) => {
   const chatId = ctx.chat.id;
+  initDefaultRooms(chatId);
   const photos = ctx.message.photo;
   const largest = photos[photos.length - 1];
   await ctx.sendChatAction('typing');
 
   try {
     const link = await ctx.telegram.getFileLink(largest.file_id);
-    const response = await fetch(link.href);
+    const response = await fetchWithRetry(link.href);
     const buffer = Buffer.from(await response.arrayBuffer());
     const base64 = buffer.toString('base64');
 
@@ -508,7 +604,7 @@ bot.on('photo', async (ctx) => {
     r.history.push({ role: "assistant", content: reply });
     r.totalTokens = (r.totalTokens || 0) + (usage.total_tokens || 0);
 
-    await ctx.reply(reply);
+    await sendLong(ctx, reply);
   } catch (error) {
     console.error("Ошибка фото:", error.message);
     await ctx.reply(`Не удалось обработать изображение: ${error.message}`);
@@ -521,6 +617,9 @@ bot.on('photo', async (ctx) => {
 bot.launch().then(() => {
   console.log("Бот запущен и готов к общению!");
 });
+
+process.once('SIGINT', () => bot.stop('SIGINT'));
+process.once('SIGTERM', () => bot.stop('SIGTERM'));
 
 http.createServer((req, res) => {
   res.write("Бот работает");
